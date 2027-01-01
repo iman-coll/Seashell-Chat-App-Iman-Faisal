@@ -19,7 +19,7 @@ state.setdefault("history", [])
 state.setdefault("reply_id", "")
 
 name = st.sidebar.selectbox("AI model", list(MODELS))
-context = st.sidebar.text_area("Source text (needed for all except Qwen)", max_chars=12000)
+context = st.sidebar.text_area("Source text (needed for all except Qwen3)", max_chars=12000)
 typed = st.sidebar.text_input("Hugging Face token", type="password", help="Leave empty if HF_TOKEN is set in Secrets.")
 if st.sidebar.button("Clear conversation"):
     state.history = []
@@ -27,7 +27,7 @@ if st.sidebar.button("Clear conversation"):
 
 @st.cache_resource(max_entries=1, show_spinner=False)
 def load(model_id, kind):
-    # These four run on the app server. Only one is kept in memory at a time.
+    # Runs on the app server. Only one is kept in memory at a time.
     from transformers import AutoTokenizer, AutoModelForQuestionAnswering, AutoModelForSeq2SeqLM
     cls = AutoModelForSeq2SeqLM if kind == "seq" else AutoModelForQuestionAnswering
     return AutoTokenizer.from_pretrained(model_id), cls.from_pretrained(model_id).eval()
@@ -54,13 +54,32 @@ def local(question):
     return tok.decode(x.input_ids[0][i:j + 1], skip_special_tokens=True).strip()
 
 
-def qwen(question):
+def get_token():
     token = typed or os.environ.get("HF_TOKEN")
-    if not token:
+    if token:
+        return token
+    try:
+        return st.secrets["HF_TOKEN"]
+    except Exception:
+        return None
+
+
+def qa(question):
+    # Try the hosted provider first, then run the model on this server.
+    token = get_token()
+    if token:
         try:
-            token = st.secrets["HF_TOKEN"]
-        except Exception:
-            return "Add your Hugging Face token in the sidebar or in Secrets, then send again."
+            client = InferenceClient(provider="hf-inference", api_key=token, timeout=60)
+            return client.question_answering(question=question, context=context, model=MODELS[name]).answer
+        except Exception as exc:
+            print("Provider failed, running locally:", type(exc).__name__, getattr(getattr(exc, "response", None), "status_code", ""))
+    return local(question)
+
+
+def qwen(question):
+    token = get_token()
+    if not token:
+        return "Add your Hugging Face token in the sidebar or in Secrets, then send again."
     client = InferenceClient(provider="auto", api_key=token, timeout=60)
     prompt = f"Reference text:\n{context}\n\nQuestion: {question}" if context else question
     messages = [*state.history[-10:], {"role": "user", "content": prompt}]
@@ -71,9 +90,9 @@ def qwen(question):
             if text:
                 return text
         except Exception as exc:
-            code = getattr(getattr(exc, "response", None), "status_code", "")
-            error = f"{type(exc).__name__} {code}"
+            error = f"{type(exc).__name__} {getattr(getattr(exc, 'response', None), 'status_code', '')}"
     return f"Qwen did not answer ({locals().get('error', 'empty reply')}). Check your token's Inference Providers permission."
+
 
 def explain(exc):
     status = getattr(getattr(exc, "response", None), "status_code", "no status")
@@ -101,6 +120,8 @@ if st.sidebar.button("Test connections"):
             except Exception as exc:
                 st.sidebar.error(f"{label}: {explain(exc)}")
                 print(label, explain(exc))
+
+
 value = shell(history=state.history, reply_id=state.reply_id, key="shell", default=None)
 if value and value["id"] != state.reply_id:
     question = value["text"]
@@ -110,7 +131,7 @@ if value and value["id"] != state.reply_id:
         elif not context.strip():
             answer = "Paste source text in the sidebar first, then ask again."
         else:
-            answer = local(question) or "I found no answer in the source text."
+            answer = (local if name.startswith("ViT5") else qa)(question) or "I found no answer in the source text."
     except Exception as exc:
         import traceback; traceback.print_exc()
         answer = f"That model failed to run ({type(exc).__name__}). Try Qwen3 chat."
