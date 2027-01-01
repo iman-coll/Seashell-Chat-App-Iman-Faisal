@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Poppins&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Poppins,sans-serif;color:#4d2378}
+#s{position:relative;width:100%;aspect-ratio:1;overflow:hidden;border-radius:18px;container-type:inline-size}
+#s>*{position:absolute}#bg,svg{inset:0;width:100%;height:100%}svg{pointer-events:none}
+#chat{left:16%;top:13%;width:68%;height:52%;overflow-y:auto;display:flex;flex-direction:column;gap:1cqw;box-sizing:border-box;padding:3cqw;font-size:max(12px,1.9cqw)}
+#chat.on{background:#f8eaffee;border-radius:9cqw}
+#chat div{background:#fff;padding:1cqw 2cqw;border-radius:2.5cqw;white-space:pre-wrap;align-self:flex-start;max-width:92%}
+#chat .user{align-self:flex-end;background:#e9bdf5}
+#q{left:18.5%;top:75.8%;width:57%;height:6%;border:0;outline:0;background:transparent;font:max(13px,2.3cqw) Poppins,sans-serif;color:#4d2378;padding:0 1.5cqw;border-radius:3cqw}
+#q.full,#q:focus{background:#f5e5f8}#q::placeholder{color:transparent}
+#go{left:77.9%;top:75.3%;width:8.6%;aspect-ratio:1;border:0;border-radius:50%;background:transparent;cursor:pointer}
+#go:focus-visible{outline:3px solid #61259d}
+#star{left:0;top:88.36%;width:14.43%;transition:transform .8s}
+.fx{opacity:0;transition:opacity .6s}.busy .fx{opacity:1}
+.rim{fill:none;stroke:#fff;stroke-width:9;stroke-linecap:round;stroke-dasharray:90 260;filter:drop-shadow(0 0 12px #ffd36e)}
+.wave{fill:none;stroke:#e6fbff;stroke-width:6;opacity:.85}
+.busy .rim{animation:run 1.4s linear infinite}.busy .wave{animation:sway 1.6s ease-in-out infinite alternate}
+.busy #beam{animation:beam 1.8s linear infinite}.busy .tw{animation:tw .9s ease-in-out infinite alternate}
+.busy #star{animation:walk 3.5s ease-in-out infinite}
+@keyframes run{to{stroke-dashoffset:-700}}@keyframes sway{to{transform:translate(45px,-14px)}}
+@keyframes beam{from{transform:translateX(-500px)}to{transform:translateX(1500px)}}
+@keyframes tw{from{opacity:.1}to{opacity:1}}
+@keyframes walk{25%{transform:translate(45%,-170%) rotate(40deg)}50%{transform:translate(210%,-260%) rotate(170deg)}75%{transform:translate(110%,-110%) rotate(300deg)}to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.busy *{animation:none!important}}
+</style>
+<div id="s"><img id="bg" src="bg.jpg" alt="SeaShell Chat. Ask me anything!">
+<svg viewBox="0 0 1254 1254">
+<defs><path id="up" d="M627 22Q730 20 780 85Q880 45 935 130Q1060 120 1075 225Q1190 245 1180 360Q1255 420 1210 530Q1250 640 1150 690Q1110 790 990 790Q930 870 850 880H400Q320 870 260 795Q140 790 105 690Q10 640 45 530Q0 420 72 360Q65 245 180 225Q195 120 320 130Q375 45 475 85Q525 20 627 22Z"/>
+<path id="low" d="M40 960Q70 890 200 880Q420 850 627 890Q830 850 1060 880Q1190 895 1213 960Q1190 1080 1080 1100Q1040 1180 920 1180Q850 1245 740 1215Q627 1260 520 1215Q400 1245 330 1180Q210 1180 170 1100Q60 1075 40 960Z"/>
+<clipPath id="c"><use href="#up"/><use href="#low"/></clipPath>
+<linearGradient id="g"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#b6f0ff" stop-opacity="0"/></linearGradient></defs>
+<g class="fx"><g clip-path="url(#c)"><g id="beam"><path d="M150 0H380L150 1254H-80Z" fill="url(#g)"/></g></g>
+<use href="#up" class="rim"/><use href="#low" class="rim"/>
+<path class="wave" d="M-60 780q90-45 180 0t180 0t180 0"/><path class="wave" d="M850 750q90-45 180 0t180 0t180 0"/><path class="wave" d="M250 710q190-80 380 0t380 0"/>
+<g fill="#fff"><path class="tw" d="M190 190l10 35 35 10-35 10-10 35-10-35-35-10 35-10z"/><path class="tw" d="M1060 420l10 35 35 10-35 10-10 35-10-35-35-10 35-10z"/><path class="tw" d="M860 990l8 27 27 8-27 8-8 27-8-27-27-8 27-8z"/></g></g></svg>
+<div id="chat" aria-live="polite"></div><img id="star" src="star.png" alt="">
+<input id="q" aria-label="Type your message" placeholder="message" maxlength="4000" autocomplete="off"><button id="go" aria-label="Send message"></button></div>
+<script>
+const $=i=>document.getElementById(i),post=(type,d)=>parent.postMessage({isStreamlitMessage:true,type,...d},"*");
+let hist=[],wait=null,reply=null,shown=[];
+function draw(){const c=$("chat");c.textContent="";for(const m of shown){const d=document.createElement("div");d.className=m.role;d.textContent=m.content;c.append(d)}c.classList.toggle("on",shown.length>0);c.scrollTop=c.scrollHeight}
+function finish(){if(!wait||!reply||reply.id!==wait.id)return;const left=3500-(Date.now()-wait.t);if(left>0)return setTimeout(finish,left);wait=null;$("s").classList.remove("busy");$("go").disabled=false;shown=hist;draw()}
+function send(){const text=$("q").value.trim();if(!text||wait)return;wait={id:String(Date.now()),t:Date.now()};$("q").value="";$("q").classList.remove("full");$("go").disabled=true;shown=[...shown,{role:"user",content:text}];draw();$("s").classList.add("busy");post("streamlit:setComponentValue",{value:{id:wait.id,text},dataType:"json"})}
+$("go").onclick=send;$("q").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)send()};$("q").oninput=e=>e.target.classList.toggle("full",!!e.target.value);
+addEventListener("message",e=>{if(e.data.type!=="streamlit:render")return;const a=e.data.args;hist=a.history;reply={id:a.reply_id};if(wait)finish();else{shown=hist;draw()}});
+new ResizeObserver(()=>post("streamlit:setFrameHeight",{height:$("s").offsetHeight+4})).observe($("s"));
+post("streamlit:componentReady",{apiVersion:1});
+</script>

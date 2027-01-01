@@ -1,0 +1,92 @@
+import os, re
+import streamlit as st
+import streamlit.components.v1 as components
+from huggingface_hub import InferenceClient
+
+QWEN = ["Qwen/Qwen3-4B-Instruct-2507", "Qwen/Qwen3-8B", "Qwen/Qwen3-32B"]
+MODELS = {
+    "Qwen3 chat": None,
+    "mDeBERTa Q&A": "timpal0l/mdeberta-v3-base-squad2",
+    "BERT Medium Q&A": "mrm8488/bert-medium-finetuned-squadv2",
+    "BART Q&A": "valhalla/bart-large-finetuned-squadv1",
+    "ViT5 (Vietnamese)": "VietAI/vit5-base",
+}
+st.set_page_config(page_title="SeaShell Chat", page_icon="🐚")
+st.markdown("<style>[data-stale='true']{opacity:1!important}.block-container{padding:3rem 1rem 1rem;max-width:820px}</style>", unsafe_allow_html=True)
+shell = components.declare_component("seashell", path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "component"))
+state = st.session_state
+state.setdefault("history", [])
+state.setdefault("reply_id", "")
+
+name = st.sidebar.selectbox("AI model", list(MODELS))
+context = st.sidebar.text_area("Source text (needed for all except Qwen)", max_chars=12000)
+typed = st.sidebar.text_input("Hugging Face token", type="password", help="Leave empty if HF_TOKEN is set in Secrets.")
+if st.sidebar.button("Clear conversation"):
+    state.history = []
+
+
+@st.cache_resource(max_entries=1, show_spinner=False)
+def load(model_id, kind):
+    # These four run on the app server. Only one is kept in memory at a time.
+    from transformers import AutoTokenizer, AutoModelForQuestionAnswering, AutoModelForSeq2SeqLM
+    cls = AutoModelForSeq2SeqLM if kind == "seq" else AutoModelForQuestionAnswering
+    return AutoTokenizer.from_pretrained(model_id), cls.from_pretrained(model_id).eval()
+
+
+def local(question):
+    import torch
+    model_id = MODELS[name]
+    if name.startswith("ViT5"):
+        tok, model = load(model_id, "seq")
+        x = tok(context, return_tensors="pt", truncation=True, max_length=1024)
+        with torch.no_grad():
+            out = model.generate(**x, max_new_tokens=200)
+        return tok.decode(out[0], skip_special_tokens=True)
+    tok, model = load(model_id, "qa")
+    x = tok(question, context, return_tensors="pt", truncation="only_second", max_length=512)
+    with torch.no_grad():
+        out = model(**x)
+    # Best span inside the source text, at most 60 tokens long.
+    inside = torch.tensor([s == 1 for s in x.sequence_ids(0)])
+    score = out.start_logits[0][:, None] + out.end_logits[0][None, :]
+    valid = torch.ones_like(score).triu().tril(60).bool() & inside[:, None] & inside[None, :]
+    i, j = divmod(int(score.masked_fill(~valid, -1e9).argmax()), score.shape[1])
+    return tok.decode(x.input_ids[0][i:j + 1], skip_special_tokens=True).strip()
+
+
+def qwen(question):
+    token = typed or os.environ.get("HF_TOKEN")
+    if not token:
+        try:
+            token = st.secrets["HF_TOKEN"]
+        except Exception:
+            return "Add your Hugging Face token in the sidebar or in Secrets, then send again."
+    client = InferenceClient(provider="auto", api_key=token, timeout=60)
+    prompt = f"Reference text:\n{context}\n\nQuestion: {question}" if context else question
+    messages = [*state.history[-10:], {"role": "user", "content": prompt}]
+    for model_id in QWEN:
+        try:
+            r = client.chat_completion(model=model_id, messages=messages, max_tokens=1200)
+            text = re.sub(r"<think>.*?(</think>|$)", "", r.choices[0].message.content or "", flags=re.S).strip()
+            if text:
+                return text
+        except Exception as exc:
+            error = type(exc).__name__
+    return f"Qwen did not answer ({locals().get('error', 'empty reply')}). Check your token's Inference Providers permission."
+
+
+value = shell(history=state.history, reply_id=state.reply_id, key="shell", default=None)
+if value and value["id"] != state.reply_id:
+    question = value["text"]
+    try:
+        if name == "Qwen3 chat":
+            answer = qwen(question)
+        elif not context.strip():
+            answer = "Paste source text in the sidebar first, then ask again."
+        else:
+            answer = local(question) or "I found no answer in the source text."
+    except Exception as exc:
+        answer = f"That model failed to run ({type(exc).__name__}). Try Qwen3 chat."
+    state.history += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+    state.reply_id = value["id"]
+    st.rerun()
