@@ -4,7 +4,17 @@ import streamlit.components.v1 as components
 from huggingface_hub import InferenceClient
 
 QWEN = ["Qwen/Qwen3-4B-Instruct-2507", "Qwen/Qwen3-8B", "Qwen/Qwen3-32B"]
+# Free chat models that are downloaded and run on the app server.
+FREE_CHAT = {
+    "Free: Qwen3 0.6B": "Qwen/Qwen3-0.6B",
+    "Free: Qwen2.5 0.5B": "Qwen/Qwen2.5-0.5B-Instruct",
+    "Free: SmolLM2 360M": "HuggingFaceTB/SmolLM2-360M-Instruct",
+    "Free: SmolLM2 135M": "HuggingFaceTB/SmolLM2-135M-Instruct",
+    "Free: TinyLlama 1.1B": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+    "Big PC only: SmolLM3 3B": "HuggingFaceTB/SmolLM3-3B",
+}
 MODELS = {
+    **FREE_CHAT,
     "Qwen3 chat": None,
     "mDeBERTa Q&A": "timpal0l/mdeberta-v3-base-squad2",
     "BERT Medium Q&A": "mrm8488/bert-medium-finetuned-squadv2",
@@ -19,7 +29,7 @@ state.setdefault("history", [])
 state.setdefault("reply_id", "")
 
 name = st.sidebar.selectbox("AI model", list(MODELS))
-context = st.sidebar.text_area("Source text (needed for all except Qwen3)", max_chars=12000)
+context = st.sidebar.text_area("Source text (needed for Q&A and ViT5)", max_chars=12000)
 typed = st.sidebar.text_input("Hugging Face token", type="password", help="Leave empty if HF_TOKEN is set in Secrets.")
 if st.sidebar.button("Clear conversation"):
     state.history = []
@@ -28,8 +38,8 @@ if st.sidebar.button("Clear conversation"):
 @st.cache_resource(max_entries=1, show_spinner=False)
 def load(model_id, kind):
     # Runs on the app server. Only one is kept in memory at a time.
-    from transformers import AutoTokenizer, AutoModelForQuestionAnswering, AutoModelForSeq2SeqLM
-    cls = AutoModelForSeq2SeqLM if kind == "seq" else AutoModelForQuestionAnswering
+    from transformers import AutoTokenizer, AutoModelForQuestionAnswering, AutoModelForSeq2SeqLM, AutoModelForCausalLM
+    cls = {"seq": AutoModelForSeq2SeqLM, "qa": AutoModelForQuestionAnswering, "chat": AutoModelForCausalLM}[kind]
     return AutoTokenizer.from_pretrained(model_id), cls.from_pretrained(model_id).eval()
 
 
@@ -52,6 +62,17 @@ def local(question):
     valid = torch.ones_like(score).triu().tril(60).bool() & inside[:, None] & inside[None, :]
     i, j = divmod(int(score.masked_fill(~valid, -1e9).argmax()), score.shape[1])
     return tok.decode(x.input_ids[0][i:j + 1], skip_special_tokens=True).strip()
+
+
+def local_chat(messages, model_id="Qwen/Qwen3-0.6B"):
+    # Free fallback: a small Qwen3 that runs on the app server, with no inference credit.
+    import torch
+    tok, model = load(model_id, "chat")
+    x = tok.apply_chat_template(messages, add_generation_prompt=True, enable_thinking=False,
+                                return_tensors="pt", return_dict=True)
+    with torch.no_grad():
+        out = model.generate(**x, max_new_tokens=250)
+    return tok.decode(out[0][x["input_ids"].shape[1]:], skip_special_tokens=True).strip()
 
 
 def get_token():
@@ -78,11 +99,11 @@ def qa(question):
 
 def qwen(question):
     token = get_token()
-    if not token:
-        return "Add your Hugging Face token in the sidebar or in Secrets, then send again."
-    client = InferenceClient(provider="auto", api_key=token, timeout=60)
     prompt = f"Reference text:\n{context}\n\nQuestion: {question}" if context else question
     messages = [*state.history[-10:], {"role": "user", "content": prompt}]
+    if not token:
+        return local_chat(messages)
+    client = InferenceClient(provider="auto", api_key=token, timeout=60)
     for model_id in QWEN:
         try:
             r = client.chat_completion(model=model_id, messages=messages, max_tokens=1200)
@@ -91,7 +112,7 @@ def qwen(question):
                 return text
         except Exception as exc:
             error = f"{type(exc).__name__} {getattr(getattr(exc, 'response', None), 'status_code', '')}"
-    return f"Qwen did not answer ({locals().get('error', 'empty reply')}). Check your token's Inference Providers permission."
+    return local_chat(messages)
 
 
 def explain(exc):
@@ -126,7 +147,12 @@ value = shell(history=state.history, reply_id=state.reply_id, key="shell", defau
 if value and value["id"] != state.reply_id:
     question = value["text"]
     try:
-        if name == "Qwen3 chat":
+        if "SmolLM3" in name and not os.environ.get("ALLOW_LARGE_MODEL"):
+            answer = "SmolLM3 3B is too large for this server. Please choose another free model."
+        elif name in FREE_CHAT:
+            prompt = f"Reference text:\n{context}\n\nQuestion: {question}" if context else question
+            answer = local_chat([*state.history[-6:], {"role": "user", "content": prompt}], FREE_CHAT[name])
+        elif name == "Qwen3 chat":
             answer = qwen(question)
         elif not context.strip():
             answer = "Paste source text in the sidebar first, then ask again."
