@@ -75,7 +75,32 @@ def qwen(question):
             error = f"{type(exc).__name__} {code}"
     return f"Qwen did not answer ({locals().get('error', 'empty reply')}). Check your token's Inference Providers permission."
 
+def explain(exc):
+    status = getattr(getattr(exc, "response", None), "status_code", "no status")
+    message = re.sub(r"hf_\w+", "hf_***", str(exc))  # hide any token
+    return f"{type(exc).__name__} | {status} | {message[:600]}"
 
+
+if st.sidebar.button("Test connections"):
+    token = get_token()
+    if not token:
+        st.sidebar.error("No token found.")
+    else:
+        hello = [{"role": "user", "content": "Hello"}]
+        tests = {m: ("auto", m) for m in QWEN}
+        tests.update({m: ("hf-inference", m) for k, m in MODELS.items() if "Q&A" in k})
+        for label, (provider, model_id) in tests.items():
+            try:
+                client = InferenceClient(provider=provider, api_key=token, timeout=60)
+                if provider == "auto":
+                    client.chat_completion(model=model_id, messages=hello, max_tokens=5)
+                else:
+                    client.question_answering(question="Where does Sara live?",
+                                              context="Sara lives in Karachi.", model=model_id)
+                st.sidebar.success(f"{label}: works")
+            except Exception as exc:
+                st.sidebar.error(f"{label}: {explain(exc)}")
+                print(label, explain(exc))
 value = shell(history=state.history, reply_id=state.reply_id, key="shell", default=None)
 if value and value["id"] != state.reply_id:
     question = value["text"]
