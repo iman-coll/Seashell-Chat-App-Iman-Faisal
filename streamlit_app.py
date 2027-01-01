@@ -71,7 +71,8 @@ def qwen(question):
             if text:
                 return text
         except Exception as exc:
-            error = type(exc).__name__
+            code = getattr(getattr(exc, "response", None), "status_code", "")
+            error = f"{type(exc).__name__} {code}"
     return f"Qwen did not answer ({locals().get('error', 'empty reply')}). Check your token's Inference Providers permission."
 
 
