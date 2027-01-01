@@ -1,7 +1,7 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 streamlit>=1.40
 huggingface_hub
-transformers>=4.51
+transformers>=4.53
 torch
 sentencepiece
 protobuf
