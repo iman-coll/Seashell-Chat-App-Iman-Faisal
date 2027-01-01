@@ -87,6 +87,7 @@ if value and value["id"] != state.reply_id:
         else:
             answer = local(question) or "I found no answer in the source text."
     except Exception as exc:
+        import traceback; traceback.print_exc()
         answer = f"That model failed to run ({type(exc).__name__}). Try Qwen3 chat."
     state.history += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
     state.reply_id = value["id"]
